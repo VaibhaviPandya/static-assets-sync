@@ -1,0 +1,50 @@
+image: atlassian/default-image:3
+
+pipelines:
+  branches:
+    main:
+      - step:
+          name: Upload image files to Azure Blob
+          script:
+            # Install Azure CLI
+            - curl -sL https://aka.ms/InstallAzureCLIDeb | bash
+
+            # Azure login (FIXED)
+            - az login --service-principal -u "$AZURE_CLIENT_ID" -p "$AZURE_CLIENT_SECRET" --tenant "$AZURE_TENANT_ID"
+
+            # Set subscription
+            - az account set --subscription "$AZURE_SUBSCRIPTION_ID"
+
+            # Detect added or modified files
+            - git diff --name-status "$BITBUCKET_COMMIT^" "$BITBUCKET_COMMIT" > changes.txt || true
+            - echo "===== GIT CHANGES ====="
+            - cat changes.txt || true
+
+            # Filter image files
+            - |
+              grep -E '^[AM]' changes.txt \
+              | awk '{print $2}' \
+              | grep -i '^images/' \
+              | grep -Ei '\.(jpg|jpeg|png|webp)$' \
+              > new_files.txt || true
+
+            - echo "===== IMAGE FILES TO UPLOAD ====="
+            - cat new_files.txt || true
+
+            # Upload images
+            - |
+              if [ -s new_files.txt ]; then
+                echo "Uploading image files to Azure Blob Storage..."
+                while read -r file; do
+                  echo "Uploading: $file"
+                  az storage blob upload \
+                    --account-name "$AZURE_STORAGE_ACCOUNT" \
+                    --container-name "$AZURE_CONTAINER_NAME" \
+                    --file "$file" \
+                    --name "$file" \
+                    --overwrite true \
+                    --auth-mode login
+                done < new_files.txt
+              else
+                echo "No image files to upload"
+              fi
